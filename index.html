@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>RÚIAN – adresní místa v oblasti</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, Segoe UI, sans-serif; display: flex; height: 100vh; }
+  #map { flex: 1; }
+  #panel { width: 420px; display: flex; flex-direction: column; border-left: 1px solid #ccc; }
+  #controls { padding: 12px; border-bottom: 1px solid #ddd; }
+  #controls h1 { font-size: 16px; margin: 0 0 8px; }
+  .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+  label { white-space: nowrap; }
+  input[type=number] { width: 110px; }
+  button { padding: 4px 10px; cursor: pointer; }
+  #status { margin-top: 8px; color: #555; }
+  #count { font-size: 28px; font-weight: 600; }
+  #list { flex: 1; overflow: auto; padding: 0 12px 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th, td { text-align: left; padding: 3px 4px; border-bottom: 1px solid #eee; vertical-align: top; }
+  th { position: sticky; top: 0; background: #fff; }
+  tr:hover td { background: #fff7d6; cursor: pointer; }
+  .muted { color: #888; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <div id="controls">
+    <h1>Adresní místa RÚIAN v oblasti</h1>
+    <div class="muted">Klikněte do mapy pro výběr středu.</div>
+    <div class="row">
+      <label>Lat <input type="number" id="lat" step="0.00001" value="50.08758"></label>
+      <label>Lon <input type="number" id="lon" step="0.00001" value="14.42100"></label>
+    </div>
+    <div class="row">
+      <button id="btnOld">Staroměstské nám.</button>
+    </div>
+    <div class="row">
+      <label><input type="radio" name="shape" value="square" checked> Čtverec</label>
+      <label><input type="radio" name="shape" value="circle"> Kruh</label>
+    </div>
+    <div class="row">
+      <label>Velikost <select id="size">
+        <option value="300" selected>600 × 600 m / poloměr 300 m</option>
+        <option value="200">400 × 400 m / poloměr 200 m</option>
+      </select></label>
+    </div>
+    <div class="row">
+      <button id="btnRun"><b>Načíst adresy</b></button>
+      <button id="btnCsv" disabled>Stáhnout CSV</button>
+    </div>
+    <div id="status"></div>
+    <div><span id="count">–</span> <span class="muted">adresních míst</span></div>
+  </div>
+  <div id="list"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ČÚZK – Prohlížecí služba nad daty RÚIAN (ArcGIS REST), vrstva 1 = AdresniMisto
+const RUIAN_URL = 'https://ags.cuzk.gov.cz/arcgis/rest/services/RUIAN/Prohlizeci_sluzba_nad_daty_RUIAN/MapServer/1/query';
+const OLD_TOWN = [50.08758, 14.42100];
+const M_PER_DEG_LAT = 111320;
+
+const map = L.map('map').setView(OLD_TOWN, 16);
+// OSM dlaždice vyžadují hlavičku Referer (nefungují z file://); podklady ČÚZK fungují všude.
+const CUZK_TILES = 'https://ags.cuzk.gov.cz/arcgis1/rest/services/{svc}/MapServer/tile/{z}/{y}/{x}';
+const baseLayers = {
+  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap | adresy &copy; ČÚZK RÚIAN'
+  }),
+  'ZTM ČÚZK': L.tileLayer(CUZK_TILES, {
+    svc: 'ZTM_WM', maxZoom: 19, attribution: '&copy; ČÚZK | adresy &copy; ČÚZK RÚIAN'
+  }),
+  'Ortofoto ČÚZK': L.tileLayer(CUZK_TILES, {
+    svc: 'ORTOFOTO_WM', maxZoom: 20, attribution: '&copy; ČÚZK | adresy &copy; ČÚZK RÚIAN'
+  })
+};
+baseLayers['OpenStreetMap'].addTo(map);
+L.control.layers(baseLayers, null, { position: 'topright' }).addTo(map);
+
+const centerMarker = L.marker(OLD_TOWN).addTo(map);
+const shapeLayer = L.layerGroup().addTo(map);
+const pointsLayer = L.layerGroup().addTo(map);
+let lastResults = [];
+
+const $ = id => document.getElementById(id);
+const getShape = () => document.querySelector('input[name=shape]:checked').value;
+const getHalf = () => Number($('size').value);   // half side (square) or radius (circle), in metres
+const getCenter = () => [Number($('lat').value), Number($('lon').value)];
+
+// Local metric conversion – error is negligible (cm) at a few hundred metres.
+function offsetDeg(lat, metres) {
+  return { dLat: metres / M_PER_DEG_LAT, dLon: metres / (M_PER_DEG_LAT * Math.cos(lat * Math.PI / 180)) };
+}
+function squareBounds([lat, lon], half) {
+  const { dLat, dLon } = offsetDeg(lat, half);
+  return [[lat - dLat, lon - dLon], [lat + dLat, lon + dLon]];
+}
+
+function drawShape() {
+  const c = getCenter(), half = getHalf();
+  centerMarker.setLatLng(c);
+  shapeLayer.clearLayers();
+  const style = { color: '#d33', weight: 2, fillOpacity: 0.07 };
+  if (getShape() === 'circle') L.circle(c, { radius: half, ...style }).addTo(shapeLayer);
+  else L.rectangle(squareBounds(c, half), style).addTo(shapeLayer);
+}
+
+function setCenter(lat, lon) {
+  $('lat').value = lat.toFixed(5);
+  $('lon').value = lon.toFixed(5);
+  drawShape();
+}
+
+// Fetch every address point in the bounding square (pages if the server caps results).
+async function fetchAddresses(bounds) {
+  const [[s, w], [n, e]] = bounds;
+  const out = [];
+  const pageSize = 1000;
+  for (let offset = 0; ; offset += pageSize) {
+    const p = new URLSearchParams({
+      geometry: `${w},${s},${e},${n}`,
+      geometryType: 'esriGeometryEnvelope',
+      inSR: '4326',
+      spatialRel: 'esriSpatialRelIntersects',
+      outFields: 'kod,adresa,psc,cislodomovni,cisloorientacni,cisloorientacnipismeno',
+      outSR: '4326',
+      orderByFields: 'objectid',
+      resultOffset: offset,
+      resultRecordCount: pageSize,
+      f: 'json'
+    });
+    const r = await fetch(`${RUIAN_URL}?${p}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+    out.push(...j.features);
+    if (j.features.length < pageSize && !j.exceededTransferLimit) break;
+  }
+  return out;
+}
+
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 6371008.8, toR = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toR, dLon = (lon2 - lon1) * toR;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toR) * Math.cos(lat2 * toR) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+async function run() {
+  drawShape();
+  const c = getCenter(), half = getHalf(), shape = getShape();
+  $('status').textContent = 'Načítám z RÚIAN…';
+  $('count').textContent = '…';
+  $('btnRun').disabled = true;
+  pointsLayer.clearLayers();
+  $('list').innerHTML = '';
+  try {
+    const t0 = performance.now();
+    const feats = await fetchAddresses(squareBounds(c, half));
+    let rows = feats.map(f => ({
+      kod: f.attributes.kod,
+      adresa: f.attributes.adresa,
+      lat: f.geometry.y,
+      lon: f.geometry.x,
+      dist: haversine(c[0], c[1], f.geometry.y, f.geometry.x)
+    }));
+    if (shape === 'circle') rows = rows.filter(r => r.dist <= half);
+    rows.sort((a, b) => a.dist - b.dist);
+    lastResults = rows;
+
+    for (const r of rows) {
+      r.marker = L.circleMarker([r.lat, r.lon], { radius: 4, color: '#1565c0', weight: 1, fillOpacity: 0.8 })
+        .bindPopup(`<b>${r.adresa}</b><br>kód AM: ${r.kod}<br>${r.dist.toFixed(0)} m od středu`)
+        .addTo(pointsLayer);
+    }
+    $('count').textContent = rows.length;
+    $('status').textContent = `${shape === 'circle' ? `Kruh r = ${half} m` : `Čtverec ${2*half} × ${2*half} m`}, ` +
+      `načteno za ${((performance.now() - t0) / 1000).toFixed(1)} s.`;
+    renderTable(rows);
+    $('btnCsv').disabled = rows.length === 0;
+    map.fitBounds(squareBounds(c, half), { padding: [20, 20] });
+  } catch (e) {
+    $('status').textContent = 'Chyba: ' + e.message;
+    $('count').textContent = '–';
+  } finally {
+    $('btnRun').disabled = false;
+  }
+}
+
+function renderTable(rows) {
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  $('list').innerHTML = `<table><thead><tr><th>#</th><th>Adresa</th><th>m</th></tr></thead><tbody>${
+    rows.map((r, i) => `<tr data-i="${i}"><td>${i + 1}</td><td>${esc(r.adresa)}</td><td>${r.dist.toFixed(0)}</td></tr>`).join('')
+  }</tbody></table>`;
+}
+
+$('list').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-i]');
+  if (!tr) return;
+  const r = lastResults[tr.dataset.i];
+  map.setView([r.lat, r.lon], 18);
+  r.marker.openPopup();
+});
+
+$('btnCsv').addEventListener('click', () => {
+  const q = s => `"${String(s).replace(/"/g, '""')}"`;
+  const csv = 'kod;adresa;lat;lon;vzdalenost_m\n' +
+    lastResults.map(r => [r.kod, q(r.adresa), r.lat.toFixed(7), r.lon.toFixed(7), r.dist.toFixed(1)].join(';')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'adresni-mista.csv';
+  a.click();
+});
+
+map.on('click', e => setCenter(e.latlng.lat, e.latlng.lng));
+$('btnOld').addEventListener('click', () => { setCenter(...OLD_TOWN); map.setView(OLD_TOWN, 16); });
+$('btnRun').addEventListener('click', run);
+['lat', 'lon', 'size'].forEach(id => $(id).addEventListener('change', drawShape));
+document.querySelectorAll('input[name=shape]').forEach(el => el.addEventListener('change', drawShape));
+
+drawShape();
+</script>
+</body>
+</html>
