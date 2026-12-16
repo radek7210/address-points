@@ -6,57 +6,157 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
+  :root { --accent: #1565c0; --accent-dk: #0d47a1; --ink: #1f2937; --muted: #6b7280;
+          --line: #e5e7eb; --bg: #f4f6f9; --gold: #8a6d00; --red: #c62828; }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.4 system-ui, Segoe UI, sans-serif; display: flex; height: 100vh; }
+  body { margin: 0; font: 14px/1.4 system-ui, "Segoe UI", sans-serif; color: var(--ink); display: flex; height: 100vh; }
   #map { flex: 1; }
-  #panel { width: 420px; display: flex; flex-direction: column; border-left: 1px solid #ccc; }
-  #controls { padding: 12px; border-bottom: 1px solid #ddd; }
-  #controls h1 { font-size: 16px; margin: 0 0 8px; }
-  .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
-  label { white-space: nowrap; }
-  input[type=number] { width: 110px; }
-  button { padding: 4px 10px; cursor: pointer; }
-  #status { margin-top: 8px; color: #555; }
-  #count { font-size: 28px; font-weight: 600; }
-  #list { flex: 1; overflow: auto; padding: 0 12px 12px; }
-  table { border-collapse: collapse; width: 100%; font-size: 12px; }
-  th, td { text-align: left; padding: 3px 4px; border-bottom: 1px solid #eee; vertical-align: top; }
-  th { position: sticky; top: 0; background: #fff; }
-  tr:hover td { background: #fff7d6; cursor: pointer; }
-  .muted { color: #888; font-size: 12px; }
+  #panel { width: 410px; display: flex; flex-direction: column; background: var(--bg);
+           border-left: 1px solid var(--line); box-shadow: -2px 0 12px rgba(0,0,0,.06); z-index: 1;
+           overflow-y: auto; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .muted { color: var(--muted); font-size: 12px; }
+
+  /* Header */
+  .head { padding: 14px 16px 12px; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-dk)); }
+  .head h1 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: .01em; }
+  .head p { margin: 2px 0 0; font-size: 12px; opacity: .8; }
+
+  #controls { padding: 12px 12px 0; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; margin-bottom: 10px; }
+  .sec-head { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--gold);
+              display: flex; justify-content: space-between; align-items: baseline; }
+  .sec-head .hint { font-weight: normal; text-transform: none; letter-spacing: 0; color: var(--muted); }
+
+  /* Coordinates */
+  .coords { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .field span { display: block; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  .field input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fafafa;
+                 font-variant-numeric: tabular-nums; transition: border-color .15s, box-shadow .15s; }
+  .field input:focus { outline: none; background: #fff; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(21,101,192,.15); }
+
+  /* Segmented toggles */
+  .opt-label { font-size: 11px; color: var(--muted); margin: 0 0 3px; }
+  .seg { display: flex; gap: 3px; padding: 3px; background: #eef0f3; border-radius: 9px; }
+  .seg + .opt-label { margin-top: 10px; }
+  .seg label { flex: 1; position: relative; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg span { display: block; padding: 6px 4px; border-radius: 7px; text-align: center; font-size: 13px; color: var(--muted);
+              cursor: pointer; transition: background .15s, color .15s, box-shadow .15s; user-select: none; }
+  .seg span:hover { color: var(--ink); }
+  .seg input:checked + span { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  /* Buttons */
+  .actions { display: flex; gap: 8px; margin-top: 12px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 12px;
+         border-radius: 9px; border: 1px solid var(--line); background: #fff; font-weight: 600; font-size: 13px;
+         transition: background .15s, box-shadow .15s, opacity .15s, transform .1s; }
+  .btn:hover:not(:disabled) { box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn-primary { flex: 1; background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-dk); }
+  .spinner { display: none; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff;
+             border-radius: 50%; animation: spin .7s linear infinite; }
+  .btn.loading .spinner { display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Result summary */
+  .stats { display: flex; align-items: center; gap: 12px; }
+  #count { font-size: 30px; font-weight: 700; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; min-width: 2ch; }
+  .stats .lbl { font-weight: 600; font-size: 13px; }
+  #status { font-size: 12px; color: var(--muted); }
+  #status.error { color: var(--red); }
+
+  /* Result list */
+  #listWrap { flex: 1; min-height: 240px; display: flex; flex-direction: column; margin: 0 12px 12px;
+              background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  #listWrap .sec-head { margin: 0; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+  #list { flex: 1; overflow: auto; }
+  #list table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  #list td { padding: 6px 12px 6px 0; border-bottom: 1px solid #f1f2f4; vertical-align: middle; }
+  #list td:first-child { padding-left: 12px; width: 1%; }
+  #list tr { cursor: pointer; transition: background .1s; }
+  #list tr:hover td { background: #f5f8fd; }
+  #list tr.sel td { background: #e8f0fb; }
+  #list .num { display: inline-block; min-width: 26px; padding: 1px 5px; border-radius: 6px; background: #eef0f3;
+               color: var(--muted); font-size: 11px; text-align: center; font-variant-numeric: tabular-nums; }
+  #list .a1 { display: block; font-weight: 600; }
+  #list .a2 { display: block; font-size: 11.5px; color: var(--muted); }
+  #list .dist { text-align: right; white-space: nowrap; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .empty { padding: 28px 20px; text-align: center; color: var(--muted); font-size: 13px; }
+  .empty b { display: block; font-size: 26px; margin-bottom: 4px; opacity: .5; }
+
+  /* Favourite locations */
+  .favs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .fav { display: flex; align-items: center; gap: 8px; padding: 7px 9px; text-align: left;
+         border: 1px solid #e3e3e3; border-radius: 10px; background: #fafafa;
+         transition: background .15s, border-color .15s, box-shadow .15s, transform .1s; }
+  .fav:hover { background: #fff; border-color: #c9c9c9; box-shadow: 0 2px 6px rgba(0,0,0,.08); }
+  .fav:active { transform: translateY(1px); }
+  .fav .badge { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+                color: #fff; font-weight: 700; font-size: 12px; background: var(--c); }
+  .fav .txt { min-width: 0; line-height: 1.2; }
+  .fav .name { display: block; font-weight: 600; font-size: 12.5px; color: #222;
+               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fav .city { display: block; font-size: 11px; color: #777; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fav.active { background: #fff; border-color: var(--c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 25%, transparent); }
+
+  /* Address popup */
+  .am-pop h3 { margin: 0 0 4px; font-size: 14px; }
+  .am-pop .sub { color: #777; font-size: 12px; margin-bottom: 6px; }
+  .am-pop table { font-size: 12px; }
+  .am-pop th { position: static; color: #666; font-weight: normal; padding: 2px 8px 2px 0; white-space: nowrap; }
+  .am-pop td { padding: 2px 0; }
+  .am-pop .sec th { padding-top: 7px; color: #8a6d00; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .am-pop tr:hover td { background: none; cursor: auto; }
+  .am-pop a { color: #1565c0; }
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div id="panel">
-  <div id="controls">
+  <div class="head">
     <h1>Adresní místa RÚIAN v oblasti</h1>
-    <div class="muted">Klikněte do mapy pro výběr středu.</div>
-    <div class="row">
-      <label>Lat <input type="number" id="lat" step="0.00001" value="50.08758"></label>
-      <label>Lon <input type="number" id="lon" step="0.00001" value="14.42100"></label>
-    </div>
-    <div class="row">
-      <button id="btnOld">Staroměstské nám.</button>
-    </div>
-    <div class="row">
-      <label><input type="radio" name="shape" value="square" checked> Čtverec</label>
-      <label><input type="radio" name="shape" value="circle"> Kruh</label>
-    </div>
-    <div class="row">
-      <label>Velikost <select id="size">
-        <option value="300" selected>600 × 600 m / poloměr 300 m</option>
-        <option value="200">400 × 400 m / poloměr 200 m</option>
-      </select></label>
-    </div>
-    <div class="row">
-      <button id="btnRun"><b>Načíst adresy</b></button>
-      <button id="btnCsv" disabled>Stáhnout CSV</button>
-    </div>
-    <div id="status"></div>
-    <div><span id="count">–</span> <span class="muted">adresních míst</span></div>
+    <p>Data: ČÚZK – Prohlížecí služba RÚIAN</p>
   </div>
-  <div id="list"></div>
+  <div id="controls">
+    <div class="card">
+      <div class="sec-head">★ Oblíbená místa <span class="hint">nebo klikněte do mapy</span></div>
+      <div id="favs" class="favs"></div>
+      <div class="coords">
+        <label class="field"><span>Zeměpisná šířka</span><input type="number" id="lat" step="0.00001" value="50.08758"></label>
+        <label class="field"><span>Zeměpisná délka</span><input type="number" id="lon" step="0.00001" value="14.42100"></label>
+      </div>
+    </div>
+    <div class="card">
+      <div class="sec-head">Oblast</div>
+      <div class="opt-label">Tvar</div>
+      <div class="seg">
+        <label><input type="radio" name="shape" value="square" checked><span>▢ Čtverec</span></label>
+        <label><input type="radio" name="shape" value="circle"><span>◯ Kruh</span></label>
+      </div>
+      <div class="opt-label">Velikost</div>
+      <div class="seg">
+        <label><input type="radio" name="size" value="300" checked><span data-size="300"></span></label>
+        <label><input type="radio" name="size" value="200"><span data-size="200"></span></label>
+      </div>
+      <div class="actions">
+        <button id="btnRun" class="btn btn-primary"><span class="spinner"></span>Načíst adresy</button>
+        <button id="btnCsv" class="btn" disabled title="Stáhnout seznam jako CSV">⭳ CSV</button>
+      </div>
+    </div>
+    <div class="card stats">
+      <div id="count">–</div>
+      <div><div class="lbl">adresních míst</div><div id="status">Zatím nenačteno</div></div>
+    </div>
+  </div>
+  <div id="listWrap">
+    <div class="sec-head">Seznam podle vzdálenosti <span class="hint">klikněte pro detail</span></div>
+    <div id="list"><div class="empty"><b>⌖</b>Vyberte místo a klikněte na <i>Načíst adresy</i>.</div></div>
+  </div>
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -90,7 +190,7 @@ let lastResults = [];
 
 const $ = id => document.getElementById(id);
 const getShape = () => document.querySelector('input[name=shape]:checked').value;
-const getHalf = () => Number($('size').value);   // half side (square) or radius (circle), in metres
+const getHalf = () => Number(document.querySelector('input[name=size]:checked').value);   // half side (square) or radius (circle), in metres
 const getCenter = () => [Number($('lat').value), Number($('lon').value)];
 
 // Local metric conversion – error is negligible (cm) at a few hundred metres.
@@ -128,7 +228,7 @@ async function fetchAddresses(bounds) {
       geometryType: 'esriGeometryEnvelope',
       inSR: '4326',
       spatialRel: 'esriSpatialRelIntersects',
-      outFields: 'kod,adresa,psc,cislodomovni,cisloorientacni,cisloorientacnipismeno',
+      outFields: 'kod,adresa,psc,cislodomovni,cisloorientacni,cisloorientacnipismeno,stavebniobjekt,ulice,vo_kod,platiod',
       outSR: '4326',
       orderByFields: 'objectid',
       resultOffset: offset,
@@ -155,55 +255,191 @@ function haversine(lat1, lon1, lat2, lon2) {
 async function run() {
   drawShape();
   const c = getCenter(), half = getHalf(), shape = getShape();
-  $('status').textContent = 'Načítám z RÚIAN…';
+  setStatus('Načítám z RÚIAN…');
   $('count').textContent = '…';
   $('btnRun').disabled = true;
+  $('btnRun').classList.add('loading');
   pointsLayer.clearLayers();
   $('list').innerHTML = '';
   try {
     const t0 = performance.now();
-    const feats = await fetchAddresses(squareBounds(c, half));
+    const bounds = squareBounds(c, half);
+    const feats = await fetchAddresses(bounds);
     let rows = feats.map(f => ({
-      kod: f.attributes.kod,
-      adresa: f.attributes.adresa,
+      ...f.attributes,
       lat: f.geometry.y,
       lon: f.geometry.x,
       dist: haversine(c[0], c[1], f.geometry.y, f.geometry.x)
     }));
-    if (shape === 'circle') rows = rows.filter(r => r.dist <= half);
+    // The server turns our WGS84 square into a slightly larger box in S-JTSK,
+    // so a few points just outside come back too – trim them for both shapes.
+    const [[s, w], [n, e]] = bounds;
+    rows = shape === 'circle'
+      ? rows.filter(r => r.dist <= half)
+      : rows.filter(r => r.lat >= s && r.lat <= n && r.lon >= w && r.lon <= e);
     rows.sort((a, b) => a.dist - b.dist);
     lastResults = rows;
 
     for (const r of rows) {
       r.marker = L.circleMarker([r.lat, r.lon], { radius: 4, color: '#1565c0', weight: 1, fillOpacity: 0.8 })
-        .bindPopup(`<b>${r.adresa}</b><br>kód AM: ${r.kod}<br>${r.dist.toFixed(0)} m od středu`)
+        .bindPopup(() => popupHtml(r), { maxWidth: 360, minWidth: 260 })
+        .on('popupopen', () => loadDetails(r))
         .addTo(pointsLayer);
     }
     $('count').textContent = rows.length;
-    $('status').textContent = `${shape === 'circle' ? `Kruh r = ${half} m` : `Čtverec ${2*half} × ${2*half} m`}, ` +
-      `načteno za ${((performance.now() - t0) / 1000).toFixed(1)} s.`;
+    setStatus(`${shape === 'circle' ? `Kruh r = ${half} m` : `Čtverec ${2*half} × ${2*half} m`} · ` +
+      `načteno za ${((performance.now() - t0) / 1000).toFixed(1)} s`);
     renderTable(rows);
     $('btnCsv').disabled = rows.length === 0;
     map.fitBounds(squareBounds(c, half), { padding: [20, 20] });
   } catch (e) {
-    $('status').textContent = 'Chyba: ' + e.message;
+    setStatus('Chyba: ' + e.message, true);
     $('count').textContent = '–';
   } finally {
     $('btnRun').disabled = false;
+    $('btnRun').classList.remove('loading');
   }
 }
 
+// ---------- Address details (loaded on demand when a popup opens) ----------
+// An address point links to its building (stavební objekt), street, and voting district.
+// The building links to the part of town (část obce) and, in Prague and other split cities,
+// the city district (MOMC). The part of town links to the municipality, then district and region.
+const RUIAN_BASE = RUIAN_URL.replace(/\/1\/query$/, '');
+const L_SO = 3, L_ULICE = 4, L_MOMC = 8, L_CAST = 11, L_OBEC = 12, L_OKRES = 15, L_KRAJ = 17, L_VO = 20;
+const SO_FIELDS = 'kod,cisladomovni,typstavebnihoobjektukod,zpusobvyuzitikod,castobce,momc,dokonceni,' +
+  'druhkonstrukcekod,pocetbytu,pocetpodlazi,zastavenaplocha,podlahovaplocha,pripojenikanalizacekod,' +
+  'pripojeniplynkod,pripojenivodovodkod,vybavenivytahemkod,zpusobvytapenikod';
+const lookupCache = new Map();
+
+// One record by its RÚIAN code from any layer (cached, so shared parents are fetched only once).
+function lookup(layer, kod, fields) {
+  if (kod == null) return Promise.resolve(null);
+  const key = `${layer}:${kod}`;
+  if (!lookupCache.has(key)) {
+    const p = new URLSearchParams({ where: `kod=${Number(kod)}`, outFields: fields, returnGeometry: 'false', f: 'json' });
+    lookupCache.set(key, fetch(`${RUIAN_BASE}/${layer}/query?${p}`)
+      .then(r => r.json())
+      .then(j => { if (j.error) throw new Error(j.error.message); return j.features[0]?.attributes ?? null; })
+      .catch(e => { lookupCache.delete(key); throw e; }));
+  }
+  return lookupCache.get(key);
+}
+
+// Code lists (e.g. zpusobvyuzitikod 7 = "rodinný dům") come from the layer's coded-value domains.
+let soDomainsPromise;
+function soDomains() {
+  soDomainsPromise ??= fetch(`${RUIAN_BASE}/${L_SO}?f=json`).then(r => r.json()).then(j => {
+    const d = {};
+    for (const f of j.fields || []) if (f.domain?.codedValues)
+      d[f.name] = Object.fromEntries(f.domain.codedValues.map(cv => [cv.code, cv.name]));
+    return d;
+  });
+  return soDomainsPromise;
+}
+
+async function loadDetails(r) {
+  if (r.details || r.detailsLoading) return;
+  r.detailsLoading = true;
+  try {
+    const [so, ulice, vo, dom] = await Promise.all([
+      lookup(L_SO, r.stavebniobjekt, SO_FIELDS),
+      lookup(L_ULICE, r.ulice, 'kod,nazev'),
+      lookup(L_VO, r.vo_kod, 'kod,cislo'),
+      soDomains()
+    ]);
+    const [cast, momc] = await Promise.all([
+      lookup(L_CAST, so?.castobce, 'kod,nazev,obec'),
+      lookup(L_MOMC, so?.momc, 'kod,nazev')
+    ]);
+    const obec = await lookup(L_OBEC, cast?.obec, 'kod,nazev,okres');
+    const okres = await lookup(L_OKRES, obec?.okres, 'kod,nazev,vusc');
+    const kraj = await lookup(L_KRAJ, okres?.vusc, 'kod,nazev');
+    r.details = { so, ulice, vo, cast, momc, obec, okres, kraj, dom };
+  } catch (e) {
+    r.detailsError = e.message;
+  } finally {
+    r.detailsLoading = false;
+    if (r.marker.isPopupOpen()) r.marker.setPopupContent(popupHtml(r));
+  }
+}
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+const fmtDate = ms => ms ? new Date(ms).toLocaleDateString('cs-CZ') : '';
+const fmtPsc = p => p ? String(p).replace(/^(\d{3})(\d{2})$/, '$1 $2') : '';
+
+function popupHtml(r) {
+  const row = (label, val) => (val === null || val === undefined || val === '') ? '' : `<tr><th>${label}</th><td>${val}</td></tr>`;
+  const sec = title => `<tr class="sec"><th colspan="2">${title}</th></tr>`;
+  const co = r.cisloorientacni ? `${r.cisloorientacni}${r.cisloorientacnipismeno ?? ''}` : '';
+  let h = `<div class="am-pop"><h3>${esc(r.adresa)}</h3>
+    <div class="sub">${r.dist.toFixed(0)} m od středu · ${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}</div><table>`;
+  h += sec('Adresní místo');
+  h += row('Kód AM', `<a href="https://vdp.cuzk.gov.cz/vdp/ruian/adresnimista/${r.kod}" target="_blank" rel="noopener">${r.kod}</a>`);
+  h += row('Číslo domovní', esc(r.cislodomovni));
+  h += row('Číslo orientační', esc(co));
+  h += row('PSČ', fmtPsc(r.psc));
+  h += row('Platí od', fmtDate(r.platiod));
+
+  if (r.detailsError) {
+    h += `<tr><td colspan="2" style="color:#c62828">Podrobnosti nelze načíst: ${esc(r.detailsError)}</td></tr>`;
+  } else if (!r.details) {
+    h += `<tr><td colspan="2" class="muted">Načítám podrobnosti z RÚIAN…</td></tr>`;
+  } else {
+    const { so, ulice, vo, cast, momc, obec, okres, kraj, dom } = r.details;
+    const dv = (field, code) => code == null ? '' : esc(dom[field]?.[code] ?? code);
+    h += sec('Územní zařazení');
+    h += row('Ulice', ulice ? esc(ulice.nazev) : '<span class="muted">bez ulice</span>');
+    h += row('Část obce', esc(cast?.nazev));
+    h += row('Městská část / obvod', esc(momc?.nazev));
+    h += row('Obec', esc(obec?.nazev));
+    h += row('Okres', esc(okres?.nazev));
+    h += row('Kraj', esc(kraj?.nazev));
+    h += row('Volební okrsek', vo ? `č. ${esc(vo.cislo)}` : '');
+    if (so) {
+      h += sec('Stavební objekt');
+      h += row('Kód SO', `<a href="https://vdp.cuzk.gov.cz/vdp/ruian/stavebniobjekty/${so.kod}" target="_blank" rel="noopener">${so.kod}</a>`);
+      h += row('Typ', dv('typstavebnihoobjektukod', so.typstavebnihoobjektukod));
+      h += row('Způsob využití', dv('zpusobvyuzitikod', so.zpusobvyuzitikod));
+      h += row('Dokončení', fmtDate(so.dokonceni));
+      h += row('Konstrukce', dv('druhkonstrukcekod', so.druhkonstrukcekod));
+      h += row('Počet bytů', esc(so.pocetbytu));
+      h += row('Počet podlaží', esc(so.pocetpodlazi));
+      h += row('Zastavěná plocha', so.zastavenaplocha ? `${so.zastavenaplocha} m²` : '');
+      h += row('Podlahová plocha', so.podlahovaplocha ? `${so.podlahovaplocha} m²` : '');
+      h += row('Vodovod', dv('pripojenivodovodkod', so.pripojenivodovodkod));
+      h += row('Kanalizace', dv('pripojenikanalizacekod', so.pripojenikanalizacekod));
+      h += row('Plyn', dv('pripojeniplynkod', so.pripojeniplynkod));
+      h += row('Vytápění', dv('zpusobvytapenikod', so.zpusobvytapenikod));
+      h += row('Výtah', dv('vybavenivytahemkod', so.vybavenivytahemkod));
+    }
+  }
+  return h + '</table></div>';
+}
+
+function setStatus(text, isError = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', isError);
+}
+
+// "Velké náměstí 32/40, 50003 Hradec Králové" → bold first part, the rest on a second, muted line.
 function renderTable(rows) {
-  const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-  $('list').innerHTML = `<table><thead><tr><th>#</th><th>Adresa</th><th>m</th></tr></thead><tbody>${
-    rows.map((r, i) => `<tr data-i="${i}"><td>${i + 1}</td><td>${esc(r.adresa)}</td><td>${r.dist.toFixed(0)}</td></tr>`).join('')
-  }</tbody></table>`;
+  if (!rows.length) { $('list').innerHTML = '<div class="empty"><b>∅</b>V oblasti nejsou žádná adresní místa.</div>'; return; }
+  $('list').innerHTML = `<table><tbody>${rows.map((r, i) => {
+    const k = (r.adresa ?? '').indexOf(', ');
+    const a1 = k < 0 ? r.adresa : r.adresa.slice(0, k), a2 = k < 0 ? '' : r.adresa.slice(k + 2);
+    return `<tr data-i="${i}"><td><span class="num">${i + 1}</span></td>` +
+      `<td><span class="a1">${esc(a1)}</span><span class="a2">${esc(a2)}</span></td>` +
+      `<td class="dist">${r.dist.toFixed(0)} m</td></tr>`;
+  }).join('')}</tbody></table>`;
 }
 
 $('list').addEventListener('click', e => {
   const tr = e.target.closest('tr[data-i]');
   if (!tr) return;
   const r = lastResults[tr.dataset.i];
+  $('list').querySelector('tr.sel')?.classList.remove('sel');
+  tr.classList.add('sel');
   map.setView([r.lat, r.lon], 18);
   r.marker.openPopup();
 });
@@ -218,13 +454,49 @@ $('btnCsv').addEventListener('click', () => {
   a.click();
 });
 
-map.on('click', e => setCenter(e.latlng.lat, e.latlng.lng));
-$('btnOld').addEventListener('click', () => { setCenter(...OLD_TOWN); map.setView(OLD_TOWN, 16); });
-$('btnRun').addEventListener('click', run);
-['lat', 'lon', 'size'].forEach(id => $(id).addEventListener('change', drawShape));
-document.querySelectorAll('input[name=shape]').forEach(el => el.addEventListener('change', drawShape));
+// Favourite locations: centre of the square, computed from its RÚIAN address points.
+const FAVS = [
+  { name: 'Staroměstské nám.',          city: 'Praha 1',            abbr: 'PHA', color: '#c62828', ll: OLD_TOWN },
+  { name: 'Václavské náměstí',          city: 'Praha 1',            abbr: 'PHA', color: '#ad1457', ll: [50.08168, 14.42705] },
+  { name: 'Velké náměstí',              city: 'Hradec Králové',     abbr: 'HK',  color: '#2e7d32', ll: [50.20930, 15.83357] },
+  { name: 'nám. Přemysla Otakara II.',  city: 'České Budějovice (dř. Žižkovo nám.)', abbr: 'ČB', color: '#1565c0', ll: [48.97453, 14.47443] }
+];
+$('favs').innerHTML = FAVS.map((f, i) =>
+  `<button class="fav" data-fav="${i}" style="--c:${f.color}" title="${f.name}, ${f.city}">
+     <span class="badge">${f.abbr}</span>
+     <span class="txt"><span class="name">${f.name}</span><span class="city">${f.city}</span></span>
+   </button>`).join('');
+function markFav(i) {
+  document.querySelectorAll('.fav').forEach(b => b.classList.toggle('active', b.dataset.fav === String(i)));
+}
+$('favs').addEventListener('click', e => {
+  const b = e.target.closest('.fav');
+  if (!b) return;
+  const f = FAVS[b.dataset.fav];
+  setCenter(...f.ll);
+  map.setView(f.ll, 16);
+  markFav(b.dataset.fav);
+  run();
+});
 
+map.on('click', e => { setCenter(e.latlng.lat, e.latlng.lng); markFav(-1); });
+['lat', 'lon'].forEach(id => $(id).addEventListener('input', () => markFav(-1)));
+$('btnRun').addEventListener('click', run);
+// Size labels follow the shape: "600 × 600 m" for a square, "r = 300 m" for a circle.
+function updateSizeLabels() {
+  const circle = getShape() === 'circle';
+  document.querySelectorAll('[data-size]').forEach(sp => {
+    const h = Number(sp.dataset.size);
+    sp.textContent = circle ? `r = ${h} m` : `${2 * h} × ${2 * h} m`;
+  });
+}
+['lat', 'lon'].forEach(id => $(id).addEventListener('change', drawShape));
+document.querySelectorAll('input[name=size]').forEach(el => el.addEventListener('change', drawShape));
+document.querySelectorAll('input[name=shape]').forEach(el => el.addEventListener('change', () => { updateSizeLabels(); drawShape(); }));
+
+updateSizeLabels();
 drawShape();
+markFav(0);
 </script>
 </body>
 </html>
